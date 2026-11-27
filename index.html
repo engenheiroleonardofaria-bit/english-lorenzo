@@ -331,8 +331,11 @@ const norm=s=>s.toLowerCase().replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").tri
 function lev(a,b){const m=[];for(let i=0;i<=a.length;i++){m[i]=[i];for(let j=1;j<=b.length;j++)m[i][j]=i?Math.min(m[i-1][j]+1,m[i][j-1]+1,m[i-1][j-1]+(a[i-1]===b[j-1]?0:1)):j}return m[a.length][b.length]}
 const NUM={one:"1",two:"2",three:"3",four:"4",five:"5",six:"6",seven:"7",eight:"8",nine:"9",ten:"10",eleven:"11",twelve:"12",thirteen:"13",fourteen:"14",fifteen:"15",sixteen:"16",seventeen:"17",eighteen:"18",nineteen:"19",twenty:"20"};
 // strict for short words (cap≠cup, ear≠year), small tolerance only for long words
+// proper names (Bauru, Lucca…) are not English words: the en-US recognizer can't spell them, so they don't count
+const NAMES=t=>t.replace(/[^A-Za-z ]/g," ").split(/\s+/).filter((w,i)=>i>0&&w!=="I"&&/^[A-Z]/.test(w)).map(w=>w.toLowerCase());
 function matches(heard,target){
   let h=norm(heard),t=norm(target);if(!h||!t)return false;
+  const names=NAMES(target);if(names.length){const rest=t.split(" ").filter(w=>!names.includes(w)).join(" ");if(rest.split(" ").length>=2){if(h.split(" ").length<t.split(" ").length)return false;t=rest}}
   const fix=s=>s.split(" ").map(w=>NUM[w]||w).join(" ");h=fix(h);t=fix(t);
   const tw=t.split(" "),hw=h.split(" ");
   const near=(x,w)=>x===w||(w.length>=6&&lev(x,w)<=1);
@@ -604,9 +607,9 @@ function good(msg){const fb=$("#fb");fb.className="feedback g";fb.textContent=ms
   document.querySelectorAll("button:not(#quit)").forEach(b=>b.disabled=true);setTimeout(next,1400)}
 
 /* ---------- MICROPHONE (dictation capability) ---------- */
-let micStep=null, heardBuf="", micDone=false;
+let micStep=null, heardBuf="", lastInterim="", micDone=false;
 function startMic(s){
-  if(!dict)return;micStep=s;heardBuf="";micDone=false;micMsg="";
+  if(!dict)return;micStep=s;heardBuf="";lastInterim="";micDone=false;micMsg="";
   const h=$("#heard");if(h)h.textContent="Ouvindo… fale agora!";
   dict.start(dict===wsrObj?undefined:{language:"en"}).catch(err=>{
     micStep=null;micDone=true;const c=err&&err.code;
@@ -618,14 +621,16 @@ function startMic(s){
     const m=$("#mic");if(m)m.classList.remove("on");
     const h=$("#heard");if(h)h.textContent=micMsg;
   });
-  setTimeout(()=>{if(micStep===s&&!micDone)dict&&dict.stop().then(()=>evaluate(s))},6000);
+  // longer window for sentences; after stop, wait for the recognizer's final result before judging
+  const win=s.target.split(" ").length>=3?10000:6000;
+  setTimeout(()=>{if(micStep===s&&!micDone&&dict){dict.stop();setTimeout(()=>evaluate(s),1500)}},win);
 }
 function stopMic(){if(dict&&dict.active())dict.stop().catch(()=>{});micStep=null}
 function onDictState(e){const m=$("#mic");if(m)m.classList.toggle("on",e.state==="listening"||e.state==="starting");
   if(e.state==="idle"&&micStep&&!micDone)evaluate(micStep)}
 function onHeard(text,final){
   if(!micStep||micDone)return;
-  if(final)heardBuf+=text;
+  if(final){heardBuf+=(heardBuf?" ":"")+text;lastInterim=""}else lastInterim=text;
   const shown=(heardBuf+(final?"":" "+text)).trim();
   const h=$("#heard");if(h)h.textContent=shown?`Ouvi: "${shown}"`:"Ouvindo…";
   if(matches(shown,micStep.target)){micDone=true;const s=micStep;stopMic();
@@ -633,6 +638,7 @@ function onHeard(text,final){
 }
 function evaluate(s){
   if(micDone||micStep!==s)return;micDone=true;micStep=null;
+  if(!heardBuf.trim()&&lastInterim.trim())heardBuf=lastInterim;
   const fb=$("#fb");if(!fb)return;
   if(matches(heardBuf,s.target)){L.speak.push({w:s.target,tries:L.tries+1,ok:true,verified:true});good("Muito bem!");return}
   L.tries++;tone(false);
